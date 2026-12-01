@@ -113,6 +113,11 @@ check("Strips trailing @handle tag in Telegram text", cleaned_tg == "Multiple ex
 # 6. Outlet normalization & non-English / promo filters
 check("SEO outlet tail stripped", collector.normalize_outlet("ABC News - Breaking News, Latest News and Videos") == "ABC News")
 check("Cyber Monday promo blocked", collector._is_promo("Save nearly 50% on OLED laptop this Cyber Monday", "http://x"))
+check("Percent-off affiliate deal blocked", collector._is_promo("Save 24% on Acer's 11 in 1 USB C HUB", "http://x"))
+check("Betting stats spam blocked", collector._is_promo("Al Qadsia Goals Stats 2026/27 (Kuwaiti Premier League): Over 2.5, BTTS and Clean Sheets", "http://x"))
+check("Apple TV series gets film icon (not phone)",
+      publish.story_emoji({"title": "Vince Vaughn's Apple TV Crime Series Has Its Fate Decided",
+                           "summary": "", "pillar": "entertainment", "source": "CBR", "outlet": "CBR"}, "film") == "🎬")
 check("Somali GNews headline filtered", collector._is_non_english("Uganda oo beenisay in askar looga dilay weerar ka dhacay Soomaaliya"))
 check("English headline kept", not collector._is_non_english("Uganda starts Africa's first mRNA Ebola vaccine trial"))
 

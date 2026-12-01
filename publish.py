@@ -190,6 +190,7 @@ COMPANY_TOPIC = {
     "northrop": "✈️", "embraer": "✈️", "anduril": "✈️",
     "spacex": "🚀", "blue origin": "🚀", "nasa": "🚀", "roscosmos": "🚀",
     "palantir": "🤖", "openai": "🤖", "anthropic": "🤖", "nvidia": "🤖",
+    "apple tv+": "🎬", "apple tv": "🎬",
     "apple": "📱", "samsung": "📱",
     "tesla": "🚗", "toyota": "🚗", "byd": "🚗",
     "coinbase": "🪙", "binance": "🪙",

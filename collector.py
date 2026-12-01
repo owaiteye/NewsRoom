@@ -15,13 +15,18 @@ MAX_FEED_BYTES = 5_000_000
 _GNEWS_SEM = threading.Semaphore(2)
 _SESSION = requests.Session()
 
-# Generic promo / non-story / affiliate entries that pollute feeds
+# Generic promo / non-story / affiliate / betting entries that pollute feeds
 PROMO_PATTERNS = (
     "bbc news app", "tech life", "newscast", "follow us",
     "sign up for", "newsletter", "live blog setup",
     "news template", "template page",
     "cyber monday", "black friday", "save nearly", "down to just",
     "how to watch", "live stream", "predictions:", "betting tips", "super 6",
+    "over 2.5", "btts", "both teams to score", "clean sheets", "goals stats",
+)
+_DEAL_RE = re.compile(
+    r"(?:\bsave\s+(?:up\s+to\s+|nearly\s+)?(?:\d+%|[$£€]\d+)|\b\d+%\s+off\b)",
+    re.I,
 )
 
 # High-precision non-English marker words (Somali / Luganda) seen in regional GNews queries
@@ -32,9 +37,16 @@ _NON_ENGLISH_WORDS = {
 }
 
 
-def _is_promo(title, link):
+def _is_promo(title, link, summary=""):
     t = (title or "").strip().lower()
     if len(t) < 15:
+        return True
+    if _DEAL_RE.search(t):
+        return True
+    s = (summary or "").lower()
+    if any(p in t or p in s for p in ("cyber monday", "black friday")):
+        return True
+    if "amazon" in s and any(w in t or w in s for w in ("discount", "deal", "save ")):
         return True
     return any(p in t for p in PROMO_PATTERNS)
 
@@ -84,11 +96,11 @@ def _parse_feed(url, name, pillar, trust, is_gnews=False):
             title = (getattr(e, "title", "") or "").strip()
             if not link or not title:
                 continue
-            if _is_promo(title, link):
+            summary = (getattr(e, "summary", "") or getattr(e, "description", "") or "")[:500]
+            if _is_promo(title, link, summary):
                 continue
             if is_gnews and _is_non_english(title):
                 continue
-            summary = (getattr(e, "summary", "") or getattr(e, "description", "") or "")[:500]
             published = getattr(e, "published", "") or getattr(e, "updated", "")
             published_parsed = getattr(e, "published_parsed", None) or getattr(e, "updated_parsed", None)
             ts = float(calendar.timegm(published_parsed)) if published_parsed else time.time()
