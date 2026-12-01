@@ -163,13 +163,41 @@ class _TGPreviewParser(HTMLParser):
             self._cur["lp_parts"].append(data)
 
 
+_SPONSOR_DOMAINS = frozenset({
+    "rainbet.com", "roobet.com", "stake.com", "stake.us", "1xbet.com", "1xbit.com",
+    "bc.game", "bet365.com", "betway.com", "draftkings.com", "fanduel.com",
+    "melbet.com", "22bet.com", "parimatch.com", "bovada.lv", "betmgm.com",
+    "rollbit.com", "shuffle.com", "duelbits.com", "gamdom.com", "bitstarz.com",
+    "bybit.com", "mexc.com", "bitget.com", "blofin.com", "bingx.com", "kucoin.com",
+    "linktr.ee", "beacons.ai", "bio.link",
+})
+_AFFILIATE_QUERY_KEYS = frozenset({
+    "ref", "aff", "affiliate", "promo", "referral", "invite", "bonus",
+})
+_MEDIA_EXT_RE = re.compile(r"\.(?:jpe?g|png|gif|webp|bmp|svg|mp4|webm|mov)$", re.I)
+
+
+def _is_unwanted_link(url):
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    if not host or host in ("t.me", "telegram.me", "telegram.dog"):
+        return True
+    if any(host == d or host.endswith("." + d) for d in _SPONSOR_DOMAINS):
+        return True
+    if _MEDIA_EXT_RE.search(parsed.path or ""):
+        return True
+    for k, _ in urllib.parse.parse_qsl(parsed.query or "", keep_blank_values=True):
+        if k.lower() in _AFFILIATE_QUERY_KEYS:
+            return True
+    return False
+
+
 def _pick_external_url(urls, found_urls, ch, msg_id):
     for candidate in list(urls) + list(found_urls):
         clean = sanitize_http_url(candidate)
-        if not clean:
-            continue
-        host = (urllib.parse.urlparse(clean).hostname or "").lower()
-        if host in ("t.me", "telegram.me", "telegram.dog"):
+        if not clean or _is_unwanted_link(clean):
             continue
         return clean
     return f"https://t.me/{ch}/{msg_id}" if msg_id else f"https://t.me/{ch}"

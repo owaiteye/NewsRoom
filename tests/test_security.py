@@ -266,5 +266,73 @@ scored_250 = rank.score_items(corr_pool)
 tg_match = [x for x in scored_250 if x["source"] == "chinadream_EN"][0]
 check("Top-250 corroborates low-trust TG channel past top 80", tg_match.get("_corroborated") is True)
 
+# 14. Batched Gemini summarization (1 call for 12 items + URL rejection + HTTP fallback)
+from unittest.mock import MagicMock
+
+batch_items = [
+    {"title": f"Story title {i}", "summary": f"Plain snippet text for story {i}.", "link": f"https://news.example/{i}", "source": "CNA"}
+    for i in range(12)
+]
+mock_payload_items = [
+    {"id": i, "category": "markets", "summary": f"Concise AI summary {i}." if i != 5 else "Visit https://spam.example/x now"}
+    for i in range(12)
+]
+mock_resp = MagicMock(status_code=200)
+mock_resp.json.return_value = {
+    "steps": [{"type": "model_output", "content": [{"type": "text", "text": json.dumps({"items": mock_payload_items})}]}]
+}
+summarize.reset_stats()
+with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+     patch.object(summarize._SESSION, "post", return_value=mock_resp) as post_mock:
+    sums, cats = summarize.summarize_batch(batch_items)
+st = summarize.get_stats()
+check("Batched summarize makes 1 POST call for 12 items", post_mock.call_count == 1)
+check("Batched summarize accepts 11 valid summaries and rejects URL summary to fallback",
+      st["ai_ok"] == 11 and st["fallback"] == 1
+      and sums["https://news.example/0"] == "Concise AI summary 0."
+      and cats["https://news.example/0"] == "markets"
+      and "https://spam.example" not in sums["https://news.example/5"]
+      and "Plain snippet text for story 5." in sums["https://news.example/5"])
+
+err_resp = MagicMock(status_code=500)
+err_resp.raise_for_status.side_effect = RuntimeError("HTTP 500")
+summarize.reset_stats()
+with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+     patch.object(summarize._SESSION, "post", return_value=err_resp):
+    fb_sums, fb_cats = summarize.summarize_batch(batch_items[:3])
+fb_st = summarize.get_stats()
+check("Batched summarize falls back cleanly on HTTP error",
+      fb_st["fallback"] == 3 and fb_cats == {}
+      and all("Plain snippet text" in fb_sums[it["link"]] for it in batch_items[:3]))
+
+retry_429 = MagicMock(status_code=429, headers={"Retry-After": "1"})
+retry_200 = MagicMock(status_code=200)
+retry_200.json.return_value = {
+    "steps": [{"type": "model_output", "content": [{"type": "text", "text": json.dumps({"items": [{"id": 0, "category": "ai", "summary": "Retried OK."}]})}]}]
+}
+summarize.reset_stats()
+with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}), \
+     patch("summarize.time.sleep") as sleep_mock, \
+     patch.object(summarize._SESSION, "post", side_effect=[retry_429, retry_200]):
+    r_sums, r_cats = summarize.summarize_batch(batch_items[:1])
+check("Batched summarize retries once on 429 before succeeding",
+      sleep_mock.called and r_sums["https://news.example/0"] == "Retried OK." and r_cats["https://news.example/0"] == "ai")
+
+# 15. Sponsor / gambling / affiliate / raw media link filtering in Telegram listener
+check("Blocks rainbet sponsor link to t.me post",
+      listener._pick_external_url(["http://rainbet.com/"], [], "BellumActaNews", "42") == "https://t.me/BellumActaNews/42")
+check("Blocks roobet ref sponsor link to t.me post",
+      listener._pick_external_url(["https://roobet.com/?ref=Goalfront"], [], "Premier_League_News_TG", "99") == "https://t.me/Premier_League_News_TG/99")
+check("Blocks stake subdomain link",
+      listener._pick_external_url(["https://sub.stake.com/offer"], [], "ch1", "7") == "https://t.me/ch1/7")
+check("Blocks affiliate ref query param",
+      listener._pick_external_url(["https://news.example.com/post?ref=sponsor"], [], "ch1", "8") == "https://t.me/ch1/8")
+check("Blocks raw image attachment link",
+      listener._pick_external_url(["https://techjaja.com/wp-content/uploads/2026/12/paxtel.jpg"], [], "techjaja", "10") == "https://t.me/techjaja/10")
+check("Skips sponsor link and keeps subsequent clean news URL",
+      listener._pick_external_url(["http://rainbet.com/", "https://aje.news/g122ji"], [], "AJENews_Official", "1") == "https://aje.news/g122ji")
+check("Preserves clean article URL with utm params",
+      listener._pick_external_url(["https://example.com/story?utm_source=tg"], [], "ch1", "11") == "https://example.com/story?utm_source=tg")
+
 print(f"{'ALL SECURITY TESTS PASSED' if not fails else f'{fails} FAILURES'}")
 sys.exit(1 if fails else 0)

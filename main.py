@@ -7,7 +7,7 @@ import yaml
 from collector import collect
 from dedupe import load_state, save_state, dedupe, mark_seen
 from rank import score_items, pick_group_digest, pick_breaking, reclassify
-from summarize import summarize_item, get_stats, reset_stats
+from summarize import summarize_batch, get_stats, reset_stats
 from publish import build_digest_chunks, build_breaking, send_digest, send_breaking, pick_hero
 
 EAT = datetime.timezone(datetime.timedelta(hours=3))
@@ -32,18 +32,12 @@ def slot_label(now_utc=None):
 def summarize_all(picks):
     """Returns (summaries, categories) dicts keyed by link. Never raises."""
     reset_stats()
-    summaries, categories = {}, {}
-    for it in picks:
-        try:
-            cat, text = summarize_item(
-                it["title"], it.get("summary", ""),
-                it.get("outlet", it.get("source", "")))
-        except Exception as ex:
-            print(f"summarize fallback ({ex})")
-            cat, text = None, (it.get("summary") or it["title"])[:200]
-        summaries[it["link"]] = text
-        if cat:
-            categories[it["link"]] = cat
+    try:
+        summaries, categories = summarize_batch(picks)
+    except Exception as ex:
+        print(f"summarize fallback ({ex})")
+        summaries = {it["link"]: (it.get("summary") or it["title"])[:200] for it in picks}
+        categories = {}
     st = get_stats()
     models_str = ", ".join(f"{m}:{n}" for m, n in st["by_model"].items()) or "none"
     print(f"summarize: ai={st['ai_ok']} ({models_str}), fallback={st['fallback']}"

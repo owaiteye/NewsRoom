@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import time
 import requests
 
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1/interactions"
@@ -43,6 +44,38 @@ _RESPONSE_SCHEMA = {
             },
         },
         "required": ["category", "summary"],
+    },
+}
+
+BATCH_SYSTEM_INSTRUCTION = (
+    SYSTEM_INSTRUCTION
+    + " You will receive multiple <article id=\"N\"> elements. Return a JSON object with "
+    "an \"items\" array containing one entry for EVERY article id, preserving the exact integer id."
+)
+
+_BATCH_RESPONSE_SCHEMA = {
+    "type": "text",
+    "mime_type": "application/json",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "integer"},
+                        "category": {"type": "string", "enum": list(CATEGORIES)},
+                        "summary": {
+                            "type": "string",
+                            "description": "Plain one-line factual English summary under 25 words, no URLs or emojis.",
+                        },
+                    },
+                    "required": ["id", "category", "summary"],
+                },
+            },
+        },
+        "required": ["items"],
     },
 }
 
@@ -114,38 +147,48 @@ def _extract_output_text(data):
     return (data.get("output_text") or "").strip()
 
 
-def _gemini_polish(title, summary):
-    """Returns (category|None, one-line summary) using Gemini Interactions API."""
-    key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not key:
-        raise RuntimeError("no-key")
-    if _STATE["tripped"]:
-        raise RuntimeError("circuit-open")
+def _retry_after_secs(resp, default=4.0, cap=10.0):
+    try:
+        raw = resp.headers.get("Retry-After") if getattr(resp, "headers", None) else None
+        val = float(raw) if raw is not None else default
+    except (TypeError, ValueError):
+        val = default
+    return max(0.0, min(val, cap))
 
-    headers = {
-        "x-goog-api-key": key,
-        "Api-Revision": API_REVISION,
-        "Content-Type": "application/json",
-    }
-    article_input = (
-        "<article>\n"
-        f"<title>{(title or '')[:300]}</title>\n"
-        f"<snippet>{(summary or '')[:600]}</snippet>\n"
-        "</article>"
-    )
 
+def _post_with_429_retry(headers, body, timeout):
+    r = _SESSION.post(INTERACTIONS_URL, headers=headers, json=body, timeout=timeout)
+    if r.status_code == 429:
+        time.sleep(_retry_after_secs(r))
+        r = _SESSION.post(INTERACTIONS_URL, headers=headers, json=body, timeout=timeout)
+    return r
+
+
+def _validate_parsed_item(parsed):
+    if not isinstance(parsed, dict):
+        raise ValueError("non-object json")
+    from publish import CATEGORY_EMOJI
+    cat_raw = str(parsed.get("category", "")).strip().lower()
+    cat = cat_raw if cat_raw in CATEGORY_EMOJI else None
+    text = re.sub(r"\s+", " ", str(parsed.get("summary", ""))).strip().strip('"')
+    if not text or _URL_IN_TEXT_RE.search(text):
+        raise ValueError("invalid summary content")
+    return cat, text[:220]
+
+
+def _run_gemini_models(headers, system_instruction, article_input, response_format, timeout, parse_fn):
     last_err = "no-model-tried"
     for model, thinking_level in GEMINI_MODELS:
         try:
             body = {
                 "model": model,
                 "store": False,
-                "system_instruction": SYSTEM_INSTRUCTION,
+                "system_instruction": system_instruction,
                 "input": article_input,
                 "generation_config": {"thinking_level": thinking_level},
-                "response_format": _RESPONSE_SCHEMA,
+                "response_format": response_format,
             }
-            r = _SESSION.post(INTERACTIONS_URL, headers=headers, json=body, timeout=(5, 20))
+            r = _post_with_429_retry(headers, body, timeout)
             if r.status_code in (401, 403):
                 _STATE["tripped"] = True
                 last_err = f"{model}: HTTP {r.status_code}"
@@ -162,24 +205,106 @@ def _gemini_polish(title, summary):
             data = r.json()
             raw = _extract_output_text(data)
             parsed = json.loads(raw)
-            if not isinstance(parsed, dict):
-                raise ValueError("non-object json")
-
-            from publish import CATEGORY_EMOJI
-            cat_raw = str(parsed.get("category", "")).strip().lower()
-            cat = cat_raw if cat_raw in CATEGORY_EMOJI else None
-
-            text = re.sub(r"\s+", " ", str(parsed.get("summary", ""))).strip().strip('"')
-            if not text or _URL_IN_TEXT_RE.search(text):
-                raise ValueError("invalid summary content")
-
-            _STATE["ai_ok"] += 1
-            _STATE["by_model"][model] = _STATE["by_model"].get(model, 0) + 1
-            return cat, text[:220]
+            return model, parse_fn(parsed)
         except Exception as ex:
             last_err = f"{model}: {type(ex).__name__}"
     _STATE["last_error"] = last_err
     raise RuntimeError(last_err)
+
+
+def _auth_headers():
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("no-key")
+    if _STATE["tripped"]:
+        raise RuntimeError("circuit-open")
+    return {
+        "x-goog-api-key": key,
+        "Api-Revision": API_REVISION,
+        "Content-Type": "application/json",
+    }
+
+
+def _gemini_polish(title, summary):
+    """Returns (category|None, one-line summary) using Gemini Interactions API."""
+    headers = _auth_headers()
+    article_input = (
+        "<article>\n"
+        f"<title>{(title or '')[:300]}</title>\n"
+        f"<snippet>{(summary or '')[:600]}</snippet>\n"
+        "</article>"
+    )
+    model, result = _run_gemini_models(
+        headers, SYSTEM_INSTRUCTION, article_input, _RESPONSE_SCHEMA, (5, 20), _validate_parsed_item
+    )
+    _STATE["ai_ok"] += 1
+    _STATE["by_model"][model] = _STATE["by_model"].get(model, 0) + 1
+    return result
+
+
+def _gemini_polish_batch(batch):
+    """Summarizes up to 12 items in one Interactions API call; returns {idx: (cat, summary)}."""
+    headers = _auth_headers()
+    articles_xml = "\n".join(
+        f'<article id="{idx}">\n'
+        f'<title>{(it.get("title") or "")[:300]}</title>\n'
+        f'<snippet>{(it.get("summary") or "")[:600]}</snippet>\n'
+        f'</article>'
+        for idx, it in enumerate(batch)
+    )
+
+    def _parse_batch(parsed):
+        if not isinstance(parsed, dict) or not isinstance(parsed.get("items"), list):
+            raise ValueError("invalid batch json")
+        out = {}
+        for entry in parsed["items"]:
+            if not isinstance(entry, dict):
+                continue
+            idx = entry.get("id")
+            if isinstance(idx, bool) or not isinstance(idx, int) or not (0 <= idx < len(batch)):
+                continue
+            try:
+                out[idx] = _validate_parsed_item(entry)
+            except ValueError:
+                continue
+        if not out:
+            raise ValueError("empty valid batch items")
+        return out
+
+    model, results = _run_gemini_models(
+        headers, BATCH_SYSTEM_INSTRUCTION, articles_xml, _BATCH_RESPONSE_SCHEMA, (5, 45), _parse_batch
+    )
+    _STATE["ai_ok"] += len(results)
+    _STATE["by_model"][model] = _STATE["by_model"].get(model, 0) + len(results)
+    return results
+
+
+def summarize_batch(items, batch_size=12):
+    """Returns (summaries, categories) dicts keyed by item link. Never raises."""
+    summaries, categories = {}, {}
+    for start in range(0, len(items), batch_size):
+        batch = items[start:start + batch_size]
+        results = {}
+        try:
+            results = _gemini_polish_batch(batch)
+        except Exception as ex:
+            if not _STATE["last_error"]:
+                _STATE["last_error"] = str(ex)
+        for idx, it in enumerate(batch):
+            link = it["link"]
+            if idx in results:
+                cat, text = results[idx]
+                summaries[link] = text
+                if cat:
+                    categories[link] = cat
+            else:
+                _STATE["fallback"] += 1
+                summaries[link] = _extractive(
+                    it.get("title", ""),
+                    it.get("summary", ""),
+                    outlet=it.get("outlet", it.get("source", "")),
+                )
+    return summaries, categories
 
 
 def summarize_item(title, summary, outlet=""):
