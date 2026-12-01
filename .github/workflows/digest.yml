@@ -1,8 +1,6 @@
 name: digest
 on:
-  schedule:
-    # ~06:17, 12:17, 18:17, 00:17 EAT (off-peak minute avoids :00 queue drops)
-    - cron: "17 3,9,15,21 * * *"
+  # Triggered by Cloudflare Worker newsroom-scheduler (03:00, 09:00, 15:00, 21:00 UTC)
   workflow_dispatch:
     inputs:
       dry_run:

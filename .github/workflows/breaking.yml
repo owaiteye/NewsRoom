@@ -1,8 +1,6 @@
 name: breaking
 on:
-  schedule:
-    # Off-peak minute avoids :00/:30 GitHub Actions scheduler congestion
-    - cron: "43 * * * *"
+  # Triggered hourly at :30 by Cloudflare Worker newsroom-scheduler
   workflow_dispatch:
     inputs:
       dry_run:
