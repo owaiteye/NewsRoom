@@ -13,20 +13,16 @@ branding:
 
 direct_rss:
   # Uganda / Africa (direct where stable; Daily Monitor covered via @dailymonitor TG channel)
-  - { name: "BBC Africa", pillar: uganda, trust: 5, url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" }
   - { name: "NilePost", pillar: uganda, trust: 3, url: "https://nilepost.co.ug/feed" }
   - { name: "ChimpReports", pillar: uganda, trust: 3, url: "https://chimpreports.com/rss" }
 
   # Geopolitics / World
-  - { name: "BBC World", pillar: geopolitics, trust: 5, url: "https://feeds.bbci.co.uk/news/world/rss.xml" }
-  - { name: "BBC Top", pillar: geopolitics, trust: 5, url: "https://feeds.bbci.co.uk/news/rss.xml" }
   - { name: "RT News", pillar: geopolitics, trust: 2, url: "https://www.rt.com/rss/news/" }
   - { name: "CNA", pillar: geopolitics, trust: 4, url: "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml" }
-  # NHK direct RSS retired (404) — covered by the nhkworld Telegram channel + Asia queries.
+  # NHK direct RSS retired (404) — covered by NHK World Google News query + Asia queries.
   - { name: "SCMP", pillar: geopolitics, trust: 4, url: "https://www.scmp.com/rss/91/feed" }
 
   # Tech
-  - { name: "BBC Tech", pillar: tech, trust: 4, url: "https://feeds.bbci.co.uk/news/technology/rss.xml" }
   - { name: "TechRadar", pillar: tech, trust: 3, url: "https://www.techradar.com/rss" }
   - { name: "Engadget", pillar: tech, trust: 3, url: "https://www.engadget.com/rss.xml" }
   - { name: "Tom's Hardware", pillar: tech, trust: 3, url: "https://www.tomshardware.com/feeds/all" }
@@ -91,9 +87,6 @@ breaking_whitelist:
   - "BellumActaNews"
   - "DDGeopolitics"
   - "africaintel"
-  - "BBC World"
-  - "BBC Top"
-  - "BBC Africa"
   - "AJENews_Official"
 
 breaking_keywords:
