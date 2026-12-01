@@ -80,7 +80,9 @@ def get_stats():
 def _extractive(title, summary, max_words=28, outlet=""):
     import html as _html
     text = re.sub(r"<[^>]+>", " ", summary or "").strip()
+    text = re.sub(r"<[^>]*$", "", text)
     text = _html.unescape(text).replace("\xa0", " ").replace("&nbsp;", " ")
+    text = re.sub(r"&[a-z#0-9]*$", "", text, flags=re.I)
     text = re.sub(r"\s+", " ", text).strip()
     if outlet:
         # Google News appends " - Outlet" / " Outlet" tails; drop them

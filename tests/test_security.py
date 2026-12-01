@@ -203,5 +203,68 @@ check("URL canonicalizer strips tracking params", dedupe._url_id(u1) == dedupe._
 cut = publish._html_cut("<b>Hello <i>world and more words here</i></b>", 18)
 check("HTML cut closes open tags cleanly", cut.endswith("</i></b>"))
 
+# 11. Telegram diversity, per-source cap, and expanded top-250 corroboration
+now_ts = 9999999999
+_DISTINCT = [
+    "Global trade ministers agree on revised tariff schedule",
+    "Solar battery storage capacity expands across southern Europe",
+    "Red Sea container shipping rates climb amid insurance changes",
+    "Central banks review cross-border instant payment rails",
+    "Regional airlines add direct cargo flights to Nairobi",
+    "Copper mining output dips following heavy seasonal rains",
+    "Municipal utilities adopt automated leak detection sensors",
+    "Parliament committee opens hearings on electoral spending",
+    "Public hospitals roll out updated malaria screening kits",
+    "Fiber submarine cable reaches coastal landing station",
+]
+rss_heavy = [
+    {"title": _DISTINCT[i % len(_DISTINCT)] + (f" phase {i}" if i >= len(_DISTINCT) else ""), "summary": "",
+     "link": f"https://bbc.example/{i}", "source": "BBC World", "outlet": "BBC World",
+     "pillar": "geopolitics", "trust": 5, "ts": now_ts, "_score": 9 - i * 0.01}
+    for i in range(95)
+]
+_TG_DISTINCT = [
+    "Maritime insurers adjust Red Sea transit premiums upward",
+    "Semiconductor equipment exports face tighter customs checks",
+    "Regional currency reserves steady ahead of bond auction",
+    "Legislators debate digital infrastructure funding bill",
+    "Border customs posts introduce electronic cargo manifests",
+]
+tg_items = [
+    {"title": _TG_DISTINCT[k], "summary": "",
+     "link": f"https://t.me/ch{k}/1", "source": f"ch{k}", "outlet": f"ch{k}",
+     "pillar": "geopolitics", "trust": 2, "ts": now_ts, "via_channel": True, "_score": 5}
+    for k in range(5)
+]
+div_picks = rank.pick_group_digest(
+    rss_heavy[:10] + tg_items, ["uganda", "geopolitics"],
+    limit=12, max_per_pillar=7, max_per_source=2, min_telegram=4,
+)
+bbc_in_div = sum(1 for x in div_picks if x["source"] == "BBC World")
+tg_in_div = {x["source"] for x in div_picks if x.get("via_channel")}
+check("Digest picks 12 items with max 2 per source when pool allows", len(div_picks) == 12 and bbc_in_div <= 7 and len(tg_in_div) >= 4)
+
+# Verify non-TG flood with only 1 TG source gets capped at 2 for BBC when other outlets exist
+multi_rss = (
+    [{"title": f"BBC story {i} distinct topic {i*17}", "link": f"http://b/{i}", "source": "BBC World", "pillar": "geopolitics", "_score": 9} for i in range(6)]
+    + [{"title": f"SCMP story {i} distinct Asia {i*19}", "link": f"http://s/{i}", "source": "SCMP", "pillar": "geopolitics", "_score": 8} for i in range(6)]
+    + [{"title": f"CNN story {i} distinct US {i*23}", "link": f"http://c/{i}", "source": "CNN", "pillar": "geopolitics", "_score": 7} for i in range(6)]
+)
+cap_picks = rank.pick_group_digest(multi_rss, ["geopolitics"], limit=6, max_per_source=2, min_telegram=0)
+check("Per-source cap <=2 across diverse sources",
+      all(sum(1 for x in cap_picks if x["source"] == s) <= 2 for s in ("BBC World", "SCMP", "CNN")))
+
+# Verify top-250 corroborates TG story sitting past rank #80
+corr_pool = rss_heavy + [
+    {"title": "China approves new rare earth export rules for chipmakers", "summary": "",
+     "link": "https://scmp.example/re", "source": "SCMP", "pillar": "geopolitics", "trust": 5, "ts": now_ts},
+    {"title": "Beijing passes rare earth export rules targeting chipmakers", "summary": "",
+     "link": "https://t.me/chinadream_EN/99", "source": "chinadream_EN", "pillar": "geopolitics",
+     "trust": 2, "ts": now_ts - 40000, "via_channel": True},
+]
+scored_250 = rank.score_items(corr_pool)
+tg_match = [x for x in scored_250 if x["source"] == "chinadream_EN"][0]
+check("Top-250 corroborates low-trust TG channel past top 80", tg_match.get("_corroborated") is True)
+
 print(f"{'ALL SECURITY TESTS PASSED' if not fails else f'{fails} FAILURES'}")
 sys.exit(1 if fails else 0)

@@ -62,9 +62,9 @@ def main():
     brand = {**DEFAULT_BRANDING, **cfg.get("branding", {})}
     groups = [
         {"title": brand["digest_a_title"], "emoji": brand["digest_a_emoji"],
-         "pillars": ["uganda", "geopolitics"], "limit": 8, "max_per_pillar": 5},
+         "pillars": ["uganda", "geopolitics"], "limit": 12, "max_per_pillar": 7, "min_telegram": 4},
         {"title": brand["digest_b_title"], "emoji": brand["digest_b_emoji"],
-         "pillars": ["tech", "crypto", "entertainment"], "limit": 8, "max_per_pillar": 4},
+         "pillars": ["tech", "crypto", "entertainment"], "limit": 12, "max_per_pillar": 5, "min_telegram": 4},
     ]
 
     items, errors = collect(cfg)
@@ -124,6 +124,8 @@ def main():
             limit=g["limit"],
             max_per_pillar=g.get("max_per_pillar", 4),
             seen_picks=seen_picks,
+            max_per_source=2,
+            min_telegram=g.get("min_telegram", 4),
         )
         group_picks.append((g, g_items))
         seen_picks.extend(g_items)

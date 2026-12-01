@@ -79,9 +79,10 @@ def score_items(items):
         if any(_word_hit(text, k) for k in ["breaking", "urgent", "coup", "explosion", "earthquake"]):
             s += 2
         it["_score"] = s
-    # corroboration: similar title from a DIFFERENT source (pairwise, top-80 only for speed).
+    # corroboration: similar title from a DIFFERENT source (pairwise, top-250 so
+    # trust 2-3 Telegram channels participate fairly alongside high-trust wires).
     # Requires decent-length titles to avoid short-title collisions.
-    cands = sorted(items, key=lambda x: x.get("_score", 0), reverse=True)[:80]
+    cands = sorted(items, key=lambda x: x.get("_score", 0), reverse=True)[:250]
     norms = [_norm(c["title"]) for c in cands]
     for i, it in enumerate(cands):
         if len(norms[i].split()) < 5:
@@ -125,9 +126,17 @@ def pick_digest(items, limit=14):
     return picks
 
 
-def pick_group_digest(items, pillars, limit=8, max_per_pillar=4, seen_picks=None):
-    """Pick stories for one digest group, capping per-pillar dominance while backfilling
-    up to `limit` if other pillars are quiet, and skipping events already picked earlier."""
+def pick_group_digest(
+    items,
+    pillars,
+    limit=8,
+    max_per_pillar=4,
+    seen_picks=None,
+    max_per_source=2,
+    min_telegram=0,
+):
+    """Pick stories for one digest group: reserve diverse Telegram channel slots,
+    cap per-source and per-pillar dominance, backfill up to `limit`, and skip prior events."""
     allowed = set(pillars)
     pool = [it for it in items if it.get("pillar") in allowed]
     prior = list(seen_picks or [])
@@ -135,22 +144,56 @@ def pick_group_digest(items, pillars, limit=8, max_per_pillar=4, seen_picks=None
 
     picks, picked_links = [], set()
     counts = {p: 0 for p in allowed}
+    src_counts = {}
+    tg_sources = set()
     overflow = []
+    now_ts = time.time()
 
+    # Pass 1: reserve slots for distinct fresh Telegram channels so they don't get
+    # crowded out by high-trust RSS wires.
+    if min_telegram > 0:
+        for it in pool:
+            if len(picks) >= min(min_telegram, limit):
+                break
+            if not it.get("via_channel"):
+                continue
+            if now_ts - it.get("ts", now_ts) > 86400:
+                continue
+            src = it.get("source") or it.get("outlet") or "?"
+            if src in tg_sources:
+                continue
+            if _is_near_dup(it, prior + picks, prior_links | picked_links):
+                continue
+            p = it.get("pillar")
+            if len(allowed) > 1 and counts.get(p, 0) >= max_per_pillar:
+                continue
+            picks.append(it)
+            picked_links.add(it.get("link"))
+            counts[p] = counts.get(p, 0) + 1
+            src_counts[src] = src_counts.get(src, 0) + 1
+            tg_sources.add(src)
+
+    # Pass 2: fill remaining slots with per-pillar and per-source caps
     for it in pool:
         if len(picks) >= limit:
             break
+        if it.get("link") in picked_links:
+            continue
         if _is_near_dup(it, prior + picks, prior_links | picked_links):
             continue
         p = it.get("pillar")
-        if len(allowed) > 1 and counts.get(p, 0) >= max_per_pillar:
+        src = it.get("source") or it.get("outlet") or "?"
+        over_pillar = len(allowed) > 1 and counts.get(p, 0) >= max_per_pillar
+        over_source = max_per_source and src_counts.get(src, 0) >= max_per_source
+        if over_pillar or over_source:
             overflow.append(it)
             continue
         picks.append(it)
         picked_links.add(it.get("link"))
         counts[p] = counts.get(p, 0) + 1
+        src_counts[src] = src_counts.get(src, 0) + 1
 
-    # Backfill remaining slots if other pillars had fewer stories
+    # Pass 3: backfill remaining slots if caps left room
     for it in overflow:
         if len(picks) >= limit:
             break
@@ -159,6 +202,7 @@ def pick_group_digest(items, pillars, limit=8, max_per_pillar=4, seen_picks=None
         picks.append(it)
         picked_links.add(it.get("link"))
 
+    picks.sort(key=lambda x: x.get("_score", 0), reverse=True)
     return picks
 
 

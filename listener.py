@@ -69,6 +69,7 @@ SPAM_PATTERNS = (
     "trade the inevitable", "100x", "moonshot", "moon shot", "presale live",
     "presale is live", "giveaway", "guaranteed profit", "double your money",
     "risk-free profit", "outcome's first", "join the presale",
+    "if you trade cryptocurrencies", "join the group", "i strongly recommend you join",
 )
 
 

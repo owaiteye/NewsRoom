@@ -60,6 +60,7 @@ gnews_queries:
   - { name: "Fox News", pillar: geopolitics, trust: 3, query: "site:foxnews.com" }
   - { name: "Healthline", pillar: entertainment, trust: 3, query: "site:healthline.com" }
   - { name: "Premier League", pillar: entertainment, trust: 3, query: "Premier League" }
+  - { name: "NHK World", pillar: geopolitics, trust: 4, query: "site:nhk.or.jp" }
 
 # Public Telegram channels are fetched statelessly via https://t.me/s/<channel> (no account login needed).
 telegram_channels:
@@ -79,15 +80,12 @@ telegram_channels:
   - { name: "techjaja", pillar: tech, trust: 3, ref: "https://t.me/techjaja" }
   - { name: "techishkenya", pillar: tech, trust: 3, ref: "https://t.me/techishkenya" }
   - { name: "IntCyberDigest", pillar: tech, trust: 3, ref: "https://t.me/IntCyberDigest" }
-  - { name: "nhkworld", pillar: geopolitics, trust: 4, ref: "https://t.me/nhkworld" }
-  - { name: "bloomberg", pillar: crypto, trust: 4, ref: "https://t.me/bloomberg" }
   - { name: "cryptosayer", pillar: crypto, trust: 2, ref: "https://t.me/cryptosayer" }
   - { name: "memecoin_daily", pillar: crypto, trust: 1, ref: "https://t.me/memecoin_daily" }
   - { name: "venture", pillar: crypto, trust: 2, ref: "https://t.me/venture" }
   - { name: "Premier_League_News_TG", pillar: entertainment, trust: 3, ref: "https://t.me/Premier_League_News_TG" }
   - { name: "science", pillar: entertainment, trust: 3, ref: "https://t.me/science" }
   - { name: "chinadream_EN", pillar: geopolitics, trust: 2, ref: "https://t.me/chinadream_EN" }
-  - { name: "newslibre", pillar: geopolitics, trust: 3, ref: "https://t.me/newslibre" }
 
 breaking_whitelist:
   - "BellumActaNews"
