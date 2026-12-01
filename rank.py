@@ -12,16 +12,25 @@ PILLAR_KEYWORDS = {
     "entertainment": ["premiere", "trailer", "box office", "premier league", "transfer"],
 }
 
+
 def _norm(t):
     t = (t or "").lower()
     return re.sub(r"[^a-z0-9\s]", " ", t)
 
+
 UGANDA_WORDS = ("uganda", "kampala", "museveni", "updf", "entebbe", "omukama",
                 "parliament", "shilling", "ntv uganda", "new vision", "daily monitor")
-ENT_WORDS = ("league", "cup", "match", "victory", "win ", "wins", "beats", "series lead",
-             "playoff", "transfer", "derby", "coach", "jersey", "stage ", "trailer",
-             "box office", "premiere", "season", "netflix", "episode", "rugby", "cricket",
-             "fifa", "uefa", "grand prix", "olympic")
+
+# Unambiguous sport/entertainment indicators (avoid generic election words like "win"/"victory")
+ENT_WORDS = (
+    "premier league", "champions league", "europa league", "la liga",
+    "serie a", "bundesliga", "world cup", "playoff", "transfer", "derby",
+    "coach", "jersey", "trailer", "box office", "premiere", "netflix",
+    "episode", "rugby", "cricket", "fifa", "uefa", "grand prix",
+    "olympic", "nba", "nfl", "tennis", "esports", "anime", "manga",
+    "boxer", "boxing", "ufc", "formula 1", "f1",
+)
+
 
 def reclassify(items):
     """Fix pillar for items from generic feeds (CNA, BBC Top, GNews region queries)
@@ -37,6 +46,7 @@ def reclassify(items):
             # region-query item with no Uganda hook (e.g. SA rugby) -> world
             it["pillar"] = "geopolitics"
 
+
 def _title_sim(a, b):
     try:
         from rapidfuzz.fuzz import token_set_ratio
@@ -45,14 +55,16 @@ def _title_sim(a, b):
         import difflib
         return difflib.SequenceMatcher(None, a, b).ratio()
 
+
 def _same_event(a, b):
-    """Two headlines = same event? Fuzzy similarity OR ≥2 shared long words
+    """Two headlines = same event? Fuzzy similarity OR >=2 shared long words
     (e.g. 'Arsenal ... Chelsea ... line-up' vs 'Arsenal ... Chelsea ... lineups')."""
     if _title_sim(a, b) >= 0.55:
         return True
     wa = {w for w in a.split() if len(w) >= 5}
     wb = {w for w in b.split() if len(w) >= 5}
     return len(wa & wb) >= 2
+
 
 def score_items(items):
     for it in items:
@@ -87,31 +99,68 @@ def score_items(items):
     items.sort(key=lambda x: x.get("_score", 0), reverse=True)
     return items
 
+
+def _is_near_dup(it, picked, picked_links):
+    if it.get("link") in picked_links or it.get("_dup_of") in picked_links:
+        return True
+    nt = _norm(it["title"])
+    for p in picked:
+        pt = _norm(p["title"])
+        thresh = 0.62 if min(len(nt), len(pt)) >= 40 else 0.70
+        if _title_sim(nt, pt) >= thresh:
+            return True
+    return False
+
+
 def pick_digest(items, limit=14):
-    # visible-dedupe: drop near-dupes of an already-picked story (looser than
-    # the 0.82 ingest gate — two wires, one slot, badge stays accurate).
-    # Corroboration partners of a picked story are also skipped: the survivor
-    # keeps its ✅ badge, the slot goes to genuinely different news.
+    """Visible-dedupe: drop near-dupes and corroboration partners of an already-picked story."""
     picks, picked_links = [], set()
     for it in items:
         if len(picks) >= limit:
             break
-        if it.get("_dup_of") in picked_links:
-            continue
-        nt = _norm(it["title"])
-        dup = False
-        for p in picks:
-            pt = _norm(p["title"])
-            # long headlines share boilerplate: allow a looser bar for them
-            thresh = 0.62 if min(len(nt), len(pt)) >= 40 else 0.70
-            if _title_sim(nt, pt) >= thresh:
-                dup = True
-                break
-        if dup:
+        if _is_near_dup(it, picks, picked_links):
             continue
         picks.append(it)
         picked_links.add(it.get("link"))
     return picks
+
+
+def pick_group_digest(items, pillars, limit=8, max_per_pillar=4, seen_picks=None):
+    """Pick stories for one digest group, capping per-pillar dominance while backfilling
+    up to `limit` if other pillars are quiet, and skipping events already picked earlier."""
+    allowed = set(pillars)
+    pool = [it for it in items if it.get("pillar") in allowed]
+    prior = list(seen_picks or [])
+    prior_links = {p.get("link") for p in prior if p.get("link")}
+
+    picks, picked_links = [], set()
+    counts = {p: 0 for p in allowed}
+    overflow = []
+
+    for it in pool:
+        if len(picks) >= limit:
+            break
+        if _is_near_dup(it, prior + picks, prior_links | picked_links):
+            continue
+        p = it.get("pillar")
+        if len(allowed) > 1 and counts.get(p, 0) >= max_per_pillar:
+            overflow.append(it)
+            continue
+        picks.append(it)
+        picked_links.add(it.get("link"))
+        counts[p] = counts.get(p, 0) + 1
+
+    # Backfill remaining slots if other pillars had fewer stories
+    for it in overflow:
+        if len(picks) >= limit:
+            break
+        if _is_near_dup(it, prior + picks, prior_links | picked_links):
+            continue
+        picks.append(it)
+        picked_links.add(it.get("link"))
+
+    return picks
+
 
 # Evergreen content (listicles, rankings) is never breaking news,
 # no matter how many outlets publish lookalikes the same day.
@@ -133,8 +182,10 @@ BREAKING_CATEGORIES = {
     "agriculture", "disaster",
 }
 
+
 def _is_evergreen(title):
     return any(rx.search(title or "") for rx in EVERGREEN_RES)
+
 
 def pick_breaking(items, sources_cfg, max_per_run=2, apply_category=True):
     wl = set(sources_cfg.get("breaking_whitelist", []))
@@ -160,4 +211,17 @@ def pick_breaking(items, sources_cfg, max_per_run=2, apply_category=True):
             it["_score"] += 1
         cands.append(it)
     cands.sort(key=lambda x: x.get("_score", 0), reverse=True)
-    return cands[:max_per_run]
+
+    # Deduplicate corroborated pairs so one event gets one breaking alert slot
+    picks, picked_links = [], set()
+    for it in cands:
+        if len(picks) >= max_per_run:
+            break
+        if it.get("_dup_of") in picked_links or it.get("link") in picked_links:
+            continue
+        nt = _norm(it["title"])
+        if any(_same_event(nt, _norm(p["title"])) for p in picks):
+            continue
+        picks.append(it)
+        picked_links.add(it.get("link"))
+    return picks

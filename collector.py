@@ -1,19 +1,36 @@
 """Fetch + normalize items from direct RSS and Google News RSS. Tolerant of dead feeds."""
+import calendar
 import re
+import threading
 import time
 import urllib.parse
 import feedparser
 import requests
 
-UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0 NewsRoomBot/1.0"}
-TIMEOUT = 20
+from net import safe_get, sanitize_http_url
 
-# Generic promo / non-story entries that pollute BBC-style feeds
+UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0 NewsRoomBot/1.0"}
+TIMEOUT = (5, 15)
+MAX_FEED_BYTES = 5_000_000
+_GNEWS_SEM = threading.Semaphore(2)
+_SESSION = requests.Session()
+
+# Generic promo / non-story / affiliate entries that pollute feeds
 PROMO_PATTERNS = (
     "bbc news app", "tech life", "newscast", "follow us",
     "sign up for", "newsletter", "live blog setup",
     "news template", "template page",
+    "cyber monday", "black friday", "save nearly", "down to just",
+    "how to watch", "live stream", "predictions:", "betting tips", "super 6",
 )
+
+# High-precision non-English marker words (Somali / Luganda) seen in regional GNews queries
+_NON_ENGLISH_WORDS = {
+    "oo", "ka", "ku", "mu", "dhacay", "soomaaliya", "beenisay", "askar",
+    "egamba", "bannyonyodde", "obulwadde", "abakungubazi", "omukyala",
+    "poliisi", "abaana", "ebikwata", "manya", "okuyingiza", "bwe",
+}
+
 
 def _is_promo(title, link):
     t = (title or "").strip().lower()
@@ -21,12 +38,22 @@ def _is_promo(title, link):
         return True
     return any(p in t for p in PROMO_PATTERNS)
 
+
+def _is_non_english(title):
+    words = re.findall(r"[a-z]+", (title or "").lower())
+    hits = sum(1 for w in words if w in _NON_ENGLISH_WORDS)
+    return hits >= 2
+
+
 def normalize_outlet(outlet, fallback=""):
-    """Domains ('telegraph.co.uk') -> display names ('Telegraph')."""
+    """Domains ('telegraph.co.uk') -> display names ('Telegraph'), and drop SEO tails."""
     outlet = (outlet or fallback or "").strip()
     if re.match(r"^[\w-]+\.[\w.]+$", outlet or ""):
         outlet = outlet.split(".")[0].replace("-", " ").title()
+    elif len(outlet) > 28 and (" - " in outlet or " | " in outlet):
+        outlet = re.split(r"\s+[-|｜]\s+", outlet, maxsplit=1)[0].strip()
     return outlet or fallback or "?"
+
 
 def clean_title(title, outlet):
     """Drop trailing tails (we render the outlet separately):
@@ -40,29 +67,37 @@ def clean_title(title, outlet):
     title = re.sub(r"\s+[–—-]\s*[\w-]+\.[\w.]+\s*$", "", title).strip()
     return title
 
-def _parse_feed(url, name, pillar, trust):
+
+def _parse_feed(url, name, pillar, trust, is_gnews=False):
     try:
-        resp = requests.get(url, headers=UA, timeout=TIMEOUT)
-        resp.raise_for_status()
-        fp = feedparser.parse(resp.content)
+        if is_gnews:
+            with _GNEWS_SEM:
+                time.sleep(0.25)
+                content = safe_get(_SESSION, url, headers=UA, timeout=TIMEOUT, max_bytes=MAX_FEED_BYTES)
+        else:
+            content = safe_get(_SESSION, url, headers=UA, timeout=TIMEOUT, max_bytes=MAX_FEED_BYTES)
+        fp = feedparser.parse(content)
         items = []
         for e in (fp.entries or [])[:30]:
-            link = (getattr(e, "link", "") or "").strip()
+            raw_link = (getattr(e, "link", "") or "").strip()
+            link = sanitize_http_url(raw_link)
             title = (getattr(e, "title", "") or "").strip()
             if not link or not title:
                 continue
             if _is_promo(title, link):
                 continue
+            if is_gnews and _is_non_english(title):
+                continue
             summary = (getattr(e, "summary", "") or getattr(e, "description", "") or "")[:500]
             published = getattr(e, "published", "") or getattr(e, "updated", "")
             published_parsed = getattr(e, "published_parsed", None) or getattr(e, "updated_parsed", None)
-            ts = time.mktime(published_parsed) if published_parsed else time.time()
+            ts = float(calendar.timegm(published_parsed)) if published_parsed else time.time()
             # feedparser may expose media thumbnail
             image = ""
             try:
                 media = getattr(e, "media_thumbnail", None) or getattr(e, "media_content", None)
                 if media and isinstance(media, list) and media[0].get("url"):
-                    image = media[0]["url"]
+                    image = sanitize_http_url(media[0]["url"]) or ""
             except Exception:
                 pass
             # Google News RSS carries the real outlet in <source>; prefer it over feed name.
@@ -86,9 +121,11 @@ def _parse_feed(url, name, pillar, trust):
     except Exception as ex:
         return [], f"{name}: {ex}"
 
+
 def gnews_url(query):
     q = urllib.parse.quote(f"{query} when:6h")
     return f"https://news.google.com/rss/search?q={q}&hl=en-UG&gl=UG&ceid=UG:en"
+
 
 def collect(sources):
     from concurrent.futures import ThreadPoolExecutor
@@ -100,7 +137,7 @@ def collect(sources):
 
     def _one(job):
         kind, url, name, pillar, trust = job
-        items, err = _parse_feed(url, name, pillar, trust)
+        items, err = _parse_feed(url, name, pillar, trust, is_gnews=(kind == "gnews"))
         if kind == "gnews":
             for it in items:
                 it["via"] = "Google News"

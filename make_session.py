@@ -1,36 +1,39 @@
-"""V2 setup helper: creates TELEGRAM_SESSION_STRING step by step.
+"""Optional setup helper: creates TELEGRAM_SESSION_STRING for PRIVATE channels only.
 
-Run:  pip install telethon   THEN   python make_session.py
-You will type:
-  1. API_ID + API_HASH  (from https://my.telegram.org -> API development tools)
-  2. Your phone number (e.g. +2567XXXXXXXX) — Telegram sends a login code to your app
-  3. The login code from your Telegram app
-  4. Your 2FA password, ONLY if you have one (else just press Enter)
-Output: a long session string. Paste it back to your CTO, or save it as the
-GitHub secret TELEGRAM_SESSION_STRING. It is read-only in our bot (history read).
-You can revoke it anytime: Telegram -> Settings -> Devices -> Terminate session.
+NOTE: Public Telegram channels in config/sources.yaml are fetched over HTTPS
+with NO login required. You only need this script if you add private channels
+marked `private: true`.
+
+SECURITY WARNING:
+  A Telethon StringSession grants FULL access to the logged-in Telegram account
+  (it is NOT read-only at the protocol level). Never share it with anyone, and
+  prefer a dedicated secondary Telegram account if you ever use private channels.
+  Revoke anytime: Telegram -> Settings -> Devices -> Terminate session.
+
+Run:  pip install "telethon>=1.46,<2"  THEN  python make_session.py
 """
-import os
+import getpass
+
 
 def main():
     try:
         from telethon.sync import TelegramClient
         from telethon.sessions import StringSession
     except ImportError:
-        print("First run:  pip install telethon")
+        print('First run:  pip install "telethon>=1.46,<2"')
         return
     api_id = input("API_ID: ").strip()
-    api_hash = input("API_HASH: ").strip()
+    api_hash = getpass.getpass("API_HASH (hidden): ").strip()
     phone = input("Phone (e.g. +2567XXXXXXXX): ").strip()
     with TelegramClient(StringSession(), int(api_id), api_hash) as client:
         client.start(phone=phone)
         me = client.get_me()
         print(f"\nLogged in as: {getattr(me, 'first_name', '?')} (@{getattr(me, 'username', '?')})")
         sess = client.session.save()
-        print("\n==== COPY EVERYTHING BETWEEN THE LINES ====")
+        print("\n==== COPY ONLY INTO YOUR OWN GITHUB ACTIONS SECRETS ====")
         print(sess)
-        print("==== END ====\n")
-        print("Send this string to your CTO (or save as GitHub secret TELEGRAM_SESSION_STRING).")
+        print("==== END (NEVER SHARE THIS STRING) ====\n")
+
 
 if __name__ == "__main__":
     main()

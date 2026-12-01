@@ -12,11 +12,9 @@ branding:
   footer: '📣 <a href="https://t.me/generalintel">Join the Newsroom</a> • #digest'
 
 direct_rss:
-  # Uganda / Africa (direct where stable)
+  # Uganda / Africa (direct where stable; Daily Monitor covered via @dailymonitor TG channel)
   - { name: "BBC Africa", pillar: uganda, trust: 5, url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml" }
-  - { name: "Daily Monitor", pillar: uganda, trust: 4, url: "https://www.monitor.co.ug/rss" }
-  - { name: "New Vision", pillar: uganda, trust: 4, url: "https://www.newvision.co.ug/rss" }
-  - { name: "NilePost", pillar: uganda, trust: 3, url: "https://nilepost.co.ug/rss" }
+  - { name: "NilePost", pillar: uganda, trust: 3, url: "https://nilepost.co.ug/feed" }
   - { name: "ChimpReports", pillar: uganda, trust: 3, url: "https://chimpreports.com/rss" }
 
   # Geopolitics / World
@@ -63,11 +61,11 @@ gnews_queries:
   - { name: "Healthline", pillar: entertainment, trust: 3, query: "site:healthline.com" }
   - { name: "Premier League", pillar: entertainment, trust: 3, query: "Premier League" }
 
-# V2 only — Telegram channels (read-only user session). Bot tokens CANNOT read these.
+# Public Telegram channels are fetched statelessly via https://t.me/s/<channel> (no account login needed).
 telegram_channels:
   - { name: "africaintel", pillar: uganda, trust: 4, ref: "https://t.me/africaintel" }
   - { name: "dailymonitor", pillar: uganda, trust: 4, ref: "https://t.me/dailymonitor" }
-  - { name: "aljazeeraglobal", pillar: geopolitics, trust: 4, ref: "https://t.me/aljazeeraglobal" }
+  - { name: "AJENews_Official", pillar: geopolitics, trust: 4, ref: "https://t.me/AJENews_Official" }
   - { name: "BellumActaNews", pillar: geopolitics, trust: 4, ref: "https://t.me/BellumActaNews" }
   - { name: "DDGeopolitics", pillar: geopolitics, trust: 4, ref: "https://t.me/DDGeopolitics" }
   - { name: "geopolitics_prime", pillar: geopolitics, trust: 3, ref: "https://t.me/geopolitics_prime" }
@@ -79,6 +77,8 @@ telegram_channels:
   - { name: "rnintel", pillar: geopolitics, trust: 3, ref: "https://t.me/rnintel" }
   - { name: "constantinesnotebook", pillar: geopolitics, trust: 3, ref: "https://t.me/constantinesnotebook" }
   - { name: "techjaja", pillar: tech, trust: 3, ref: "https://t.me/techjaja" }
+  - { name: "techishkenya", pillar: tech, trust: 3, ref: "https://t.me/techishkenya" }
+  - { name: "IntCyberDigest", pillar: tech, trust: 3, ref: "https://t.me/IntCyberDigest" }
   - { name: "nhkworld", pillar: geopolitics, trust: 4, ref: "https://t.me/nhkworld" }
   - { name: "bloomberg", pillar: crypto, trust: 4, ref: "https://t.me/bloomberg" }
   - { name: "cryptosayer", pillar: crypto, trust: 2, ref: "https://t.me/cryptosayer" }
@@ -96,6 +96,7 @@ breaking_whitelist:
   - "BBC World"
   - "BBC Top"
   - "BBC Africa"
+  - "AJENews_Official"
 
 breaking_keywords:
   - "breaking"

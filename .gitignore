@@ -5,3 +5,6 @@ __pycache__/
 state.json
 *.session
 *.log
+.DS_Store
+.pytest_cache/
+*.tmp

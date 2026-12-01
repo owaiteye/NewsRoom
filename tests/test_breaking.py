@@ -60,7 +60,7 @@ pair = [_item("Equatorial Guinea says it foiled coup attempt against Obiang", "a
 scored = score_items(pair)
 check("corroboration detected",
       all(s.get("_corroborated") for s in scored))
-check("corroborated pair breaks", len(pick_breaking(scored, CFG)) == 2)
+check("corroborated pair breaks as one deduplicated alert", len(pick_breaking(scored, CFG)) == 1)
 
 # 6. similar listicles may corroborate, but the gate still drops them
 lst = [_item("5 Greatest Time Travel Anime of All Time, Ranked", "CBR", "entertainment"),

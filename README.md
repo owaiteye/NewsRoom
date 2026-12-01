@@ -3,7 +3,7 @@
 > **Live demo:** join [@generalintel on Telegram](https://t.me/generalintel)
 > to see it in action — digests post daily, breaking news as it happens.
 
-Turns RSS feeds, Google News, and Telegram channels you follow into **short,
+Turns RSS feeds, Google News, and public Telegram channels you follow into **short,
 readable digests** posted to your Telegram channel — automatically, 4x a day,
 with breaking-news alerts in between. No server, no paid APIs, no babysitting.
 
@@ -11,34 +11,37 @@ with breaking-news alerts in between. No server, no paid APIs, no babysitting.
 
 ## What it does
 
-- 📥 **Collects** from three tiers: direct RSS (~25 outlets), Google News RSS
-  queries (covers regional press with unstable/no RSS), and Telegram channels
-  you already follow (the fastest source — optional).
-- 🧹 **Dedupes** by URL hash + fuzzy title match (7-day rolling state, auto-pruned).
-- 🏆 **Ranks** by recency, source trust, and cross-source corroboration.
-- ✨ **Summarizes** each story to one line with a free Gemini key — with an
-  **offline fallback**, so the bot never dies if the key/quota fails.
+- 📥 **Collects** from three tiers: direct RSS (~23 outlets), Google News RSS
+  queries (covers regional press with unstable/no RSS), and public Telegram channels
+  fetched statelessly via `https://t.me/s/<channel>` (no personal login needed).
+- 🧹 **Dedupes** by canonicalized URL hash + RapidFuzz title match (7-day rolling state,
+  stored in GitHub Actions Cache with no bot git commits).
+- 🏆 **Ranks** by recency, source trust, pillar balance, and cross-source corroboration.
+- ✨ **Summarizes** each story to one line with a free Gemini key via the Interactions API
+  (`gemini-3.5-flash-lite` → `gemini-4-hydrogen`) — with an **offline fallback**, so the
+  bot never dies if the key/quota fails.
 - 📰 **Posts two digests per slot** to your channel:
   - 🌍 `NEWSROOM` — your region + world/geopolitics
   - ⚡ `NEWSROOM+` — tech, crypto/finance, entertainment/sport
 - 🚨 **Breaking gate**: posts instantly only if 2+ independent sources report
-  the same event within 90 min (or a trusted wire says BREAKING) — max 2/run.
-- 🏳️ Stories carry **country-flag icons** (deterministic keyword map) and
+  the same event (deduplicated to 1 alert per event) or a trusted wire says BREAKING — max 2/run.
+- 🏳️ Stories carry **country-flag icons** (deterministic keyword map, title-first) and
   `via @source` attribution for Telegram forwards.
 
 ## How it works (free forever)
 
 ```
-GitHub Actions (cron, ~540/2000 free min/month)
-  -> collector.py (RSS + Google News, parallel, 20s timeouts)
-  -> listener.py  (Telegram channels, read-only user session, optional)
-  -> dedupe.py    (state.json, 7-day window, committed back to repo)
-  -> rank.py      (score + corroboration + breaking picks)
-  -> summarize.py (Gemini free tier -> offline extractive fallback)
-  -> publish.py   (hero photo + chunked Markdown messages via Bot API)
+GitHub Actions (off-peak cron, ~540/2000 free min/month, read-only repo permissions)
+  -> net.py       (SSRF protection, public IP checks, bounded downloads)
+  -> collector.py (RSS + throttled Google News, parallel)
+  -> listener.py  (public Telegram channel previews via t.me/s/, no login needed)
+  -> dedupe.py    (state.json in Actions Cache, 7-day window)
+  -> rank.py      (score + pillar balance + corroboration + breaking picks)
+  -> summarize.py (Gemini Interactions API -> offline extractive fallback)
+  -> publish.py   (hero photo + chunked HTML messages via Bot API)
 ```
 
-## Setup (about 30 minutes, no server knowledge needed)
+## Setup (about 20 minutes, no server knowledge needed)
 
 ### 1. Telegram bot
 1. Chat with **BotFather** → `/newbot` → save the token.
@@ -58,21 +61,21 @@ GitHub Actions (cron, ~540/2000 free min/month)
 3. **Actions** tab → enable workflows. Scheduled runs post live;
    manual runs default to a dry-run preview in the logs.
 
-### 4. Telegram channel listener (optional, fastest news)
-Bots can't read channels they aren't admin of, so this uses a **read-only
-login as yourself**:
-1. **my.telegram.org** → log in → **API development tools** → create app →
-   copy `API_ID` + `API_HASH`.
-2. Locally: `pip install telethon && python make_session.py` → enter phone,
-   the login code Telegram sends you, and 2FA password if you have one.
-3. Add three more secrets: `API_ID`, `API_HASH`, `TELEGRAM_SESSION_STRING`.
-4. Revoke anytime: Telegram → Settings → Devices → terminate the session.
+### 4. Private Telegram channels (optional, not needed for public channels)
+Public channels in `config/sources.yaml` require **no** login or session string.
+Only if you add a private channel marked `private: true` do you need a Telethon session:
+1. Create a **dedicated secondary** Telegram account (recommended — a Telethon
+   `StringSession` grants full account control, NOT read-only access).
+2. **my.telegram.org** → log in → **API development tools** → create app (`API_ID` + `API_HASH`).
+3. Locally: `pip install "telethon>=1.46,<2" && python make_session.py`.
+4. Add `API_ID`, `API_HASH`, `TELEGRAM_SESSION_STRING` to GitHub Secrets (never share them).
+5. Revoke anytime: Telegram → Settings → Devices → terminate the session.
 
 ### 5. Make it yours
 All curation lives in **`config/sources.yaml`** — feeds, Google News queries,
 Telegram channels, trust levels, breaking keywords. No code changes needed.
 Posting times are cron expressions in `.github/workflows/digest.yml`
-(default 06:00 / 12:00 / 18:00 / 00:00 East Africa Time).
+(off-peak minutes around 06:17 / 12:17 / 18:17 / 00:17 East Africa Time).
 
 ## Local preview
 
@@ -98,14 +101,15 @@ python main.py --mode breaking-only --dry-run
 
 ```
 config/sources.yaml      all feeds, queries, channels, trust, keywords
-collector.py             RSS + Google News fetching (threaded)
-listener.py              Telegram channel reader (V2, Telethon)
-make_session.py          interactive helper to create the TG session string
-dedupe.py / rank.py      dedupe, scoring, corroboration, breaking picks
-summarize.py             Gemini polish + offline fallback
-publish.py               digest building, flags, Telegram sending
+net.py                   SSRF-safe HTTP helpers & URL sanitization
+collector.py             RSS + throttled Google News fetching (threaded)
+listener.py              stateless Telegram channel preview reader (t.me/s/)
+make_session.py          optional helper for private channels only
+dedupe.py / rank.py      dedupe, scoring, pillar balance, corroboration, breaking
+summarize.py             Gemini Interactions API + offline fallback
+publish.py               digest building, flags, HTML Telegram sending
 main.py / run_local.py   entry points (Actions / phone-or-PC manual run)
-.github/workflows/       digest.yml (4x/day) + breaking.yml (hourly gate)
+.github/workflows/       digest.yml (4x/day), breaking.yml (hourly), test.yml
 ```
 
 ## Notes & fair use
@@ -122,6 +126,6 @@ MIT — see [LICENSE](LICENSE). Use it, fork it, run your own channel with it.
 
 This is a personal project published as-is for anyone to use. The maintainer
 is busy running a news channel, so **issues and pull requests may not be
-reviewed — please fork freely** instead of waiting on upstream. The automated
-test suite (`python tests/test_flags.py`, also run in CI) guards the icon
-rules; run it before any change to flag/topic logic.
+reviewed — please fork freely** instead of waiting on upstream. Run the full
+test suite (`python tests/test_flags.py && python tests/test_breaking.py && python tests/test_security.py`)
+before any change.

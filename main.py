@@ -6,8 +6,8 @@ import yaml
 
 from collector import collect
 from dedupe import load_state, save_state, dedupe, mark_seen
-from rank import score_items, pick_digest, pick_breaking, reclassify
-from summarize import summarize_item
+from rank import score_items, pick_group_digest, pick_breaking, reclassify
+from summarize import summarize_item, get_stats, reset_stats
 from publish import build_digest_chunks, build_breaking, send_digest, send_breaking, pick_hero
 
 EAT = datetime.timezone(datetime.timedelta(hours=3))
@@ -18,17 +18,20 @@ DEFAULT_BRANDING = {
     "digest_a_title": "NEWSROOM", "digest_a_emoji": "🌍",
     "digest_b_title": "NEWSROOM+", "digest_b_emoji": "⚡",
     "demo_link": "https://t.me/generalintel",
-    "footer": "📣 <a href=\"https://t.me/generalintel\">Join the Newsroom</a> • #digest",
+    "footer": '📣 <a href="https://t.me/generalintel">Join the Newsroom</a> • #digest',
 }
+
 
 def slot_label(now_utc=None):
     now_utc = now_utc or datetime.datetime.now(datetime.timezone.utc)
-    h = now_utc.hour
-    best = min(SLOTS, key=lambda k: abs(k - h))
+    h = now_utc.hour + now_utc.minute / 60.0
+    best = min(SLOTS, key=lambda k: min((h - k) % 24.0, (k - h) % 24.0))
     return SLOTS[best]
+
 
 def summarize_all(picks):
     """Returns (summaries, categories) dicts keyed by link. Never raises."""
+    reset_stats()
     summaries, categories = {}, {}
     for it in picks:
         try:
@@ -41,7 +44,12 @@ def summarize_all(picks):
         summaries[it["link"]] = text
         if cat:
             categories[it["link"]] = cat
+    st = get_stats()
+    models_str = ", ".join(f"{m}:{n}" for m, n in st["by_model"].items()) or "none"
+    print(f"summarize: ai={st['ai_ok']} ({models_str}), fallback={st['fallback']}"
+          + (f", circuit_tripped=True ({st['last_error']})" if st["tripped"] else ""))
     return summaries, categories
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -54,9 +62,9 @@ def main():
     brand = {**DEFAULT_BRANDING, **cfg.get("branding", {})}
     groups = [
         {"title": brand["digest_a_title"], "emoji": brand["digest_a_emoji"],
-         "pillars": ["uganda", "geopolitics"], "limit": 8},
+         "pillars": ["uganda", "geopolitics"], "limit": 8, "max_per_pillar": 5},
         {"title": brand["digest_b_title"], "emoji": brand["digest_b_emoji"],
-         "pillars": ["tech", "crypto", "entertainment"], "limit": 8},
+         "pillars": ["tech", "crypto", "entertainment"], "limit": 8, "max_per_pillar": 4},
     ]
 
     items, errors = collect(cfg)
@@ -65,11 +73,10 @@ def main():
         for e in errors[:8]:
             print(f"  - {e}")
 
-    # V2: optionally merge Telegram channel posts (skips silently in V1)
+    # V2: fetch public Telegram channels statelessly over HTTPS (no login needed)
     try:
         from listener import fetch_channel_posts
-        if os.environ.get("TELEGRAM_SESSION_STRING"):
-            items += fetch_channel_posts()
+        items += fetch_channel_posts()
     except Exception as ex:
         print(f"listener skipped: {ex}")
 
@@ -79,8 +86,8 @@ def main():
     reclassify(fresh)
     scored = score_items(fresh)
 
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-    channel = os.environ.get("TELEGRAM_CHANNEL_ID", "@generalintel")
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    channel = os.environ.get("TELEGRAM_CHANNEL_ID", "@generalintel").strip()
     now_eat = datetime.datetime.now(EAT)
     date_label = now_eat.strftime("%d %b %Y")
 
@@ -93,7 +100,7 @@ def main():
         summaries, categories = summarize_all(candidates)
         for it in candidates:
             it["_cat"] = categories.get(it["link"])
-        picks = pick_breaking(candidates, cfg)
+        picks = pick_breaking(candidates, cfg, max_per_run=2)
         if not picks:
             print("breaking: category gate dropped all candidates, nothing to post.")
             return
@@ -103,17 +110,30 @@ def main():
                       dry_run=args.dry_run, join_url=brand["demo_link"])
         if not args.dry_run:
             # marked AFTER a successful send: a failed run retries next time
-            mark_seen(picks, state); save_state(state)
+            mark_seen(picks, state)
+            save_state(state)
         print(f"breaking: posted {len(picks)}")
         return
 
-    picks = pick_digest(scored, limit=16)
-    if not picks:
+    group_picks = []
+    seen_picks = []
+    for g in groups:
+        g_items = pick_group_digest(
+            scored,
+            g["pillars"],
+            limit=g["limit"],
+            max_per_pillar=g.get("max_per_pillar", 4),
+            seen_picks=seen_picks,
+        )
+        group_picks.append((g, g_items))
+        seen_picks.extend(g_items)
+
+    if not seen_picks:
         print("digest: nothing fresh, nothing to post.")
         return
-    summaries, categories = summarize_all(picks)
-    for g in groups:
-        g_items = [it for it in picks if it.get("pillar") in g["pillars"]][:g["limit"]]
+
+    summaries, categories = summarize_all(seen_picks)
+    for g, g_items in group_picks:
         if not g_items:
             print(f"digest {g['title']}: empty, skipped")
             continue
@@ -126,9 +146,9 @@ def main():
                     dry_run=args.dry_run, join_url=brand["demo_link"])
         if not args.dry_run:
             mark_seen(g_items, state)
+            save_state(state)
         print(f"digest {g['title']}: posted {len(g_items)} stories in {len(chunks)} text messages")
-    if not args.dry_run:
-        save_state(state)
+
 
 if __name__ == "__main__":
     main()
