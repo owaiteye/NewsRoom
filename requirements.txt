@@ -1,7 +1,7 @@
 feedparser>=6.0.14,<7.0
 requests>=2.33.0,<3.0
 urllib3>=2.8.0,<3.0
-pyyaml>=6.0.4,<7.0
+pyyaml>=6.0.5,<7.0
 rapidfuzz>=3.14.0,<4.0
 # Optional (only needed if you add private Telegram channels via MTProto):
 # telethon>=1.46.0,<2.0
